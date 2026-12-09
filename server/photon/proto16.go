@@ -219,6 +219,14 @@ func (r reader) typed(t byte) (any, error) {
 		if err != nil {
 			return nil, err
 		}
+		// Valider le compte avant d'allouer : un compteur hostile (4 octets
+		// arbitraires) ne doit pas pouvoir réclamer des gigaoctets pour une
+		// frame minuscule. Chaque élément occupe 4 octets dans la frame.
+		if n < 0 || int64(n)*4 > int64(r.r.Len()) {
+			return nil, fmt.Errorf(
+				"tableau int32 : %d éléments déclarés pour %d octets restants", n, r.r.Len(),
+			)
+		}
 		out := make([]int32, 0, n)
 		for i := int32(0); i < n; i++ {
 			v, err := r.i32()
