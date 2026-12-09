@@ -16,6 +16,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"sort"
 	"strings"
 	"sync"
@@ -219,7 +220,7 @@ func main() {
 			go srv.listen("jeu", *gamePort, srv.handleGame)
 		}
 	}
-	go srv.statsLoop()
+	safeGo("stats", srv.statsLoop)
 	<-stop
 	if gw != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -264,6 +265,19 @@ type room struct {
 	lobbyRef bool
 }
 
+// safeGo exécute f dans un goroutine isolé : une panique (donnée inattendue
+// ou bug) ne doit emporter qu'une connexion, pas tout le serveur.
+func safeGo(role string, f func()) {
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("[%s] panique recoverée : %v\n%s", role, r, debug.Stack())
+			}
+		}()
+		f()
+	}()
+}
+
 func (s *server) listen(role string, port int, h func(*client)) {
 	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
 	if err != nil {
@@ -283,13 +297,13 @@ func (s *server) listen(role string, port int, h func(*client)) {
 			tc.SetNoDelay(true)
 			tc.SetKeepAlive(true)
 		}
-		go func() {
+		safeGo(role, func() {
 			cl := &client{c: photon.NewConn(nc), id: nc.RemoteAddr().String()}
 			s.peers.Add(1)
 			defer s.peers.Add(-1)
 			defer nc.Close()
 			h(cl)
-		}()
+		})
 	}
 }
 
@@ -779,7 +793,7 @@ func (s *server) enterRoom(cl *client, m *photon.Message) error {
 	for _, o := range everyone {
 		o.c.Write(join, false)
 	}
-	go s.pushLobby()
+	safeGo("lobby", s.pushLobby)
 	return nil
 }
 
@@ -821,7 +835,7 @@ func (s *server) leaveRoom(cl *client) {
 		s.mu.Unlock()
 		log.Printf("« %s » fermée", r.name)
 	}
-	go s.pushLobby()
+	safeGo("lobby", s.pushLobby)
 }
 
 var chaosUntil atomic.Int64
@@ -987,7 +1001,7 @@ func (s *server) setProps(cl *client, m *photon.Message) error {
 		}
 	}
 	if target == 0 {
-		go s.pushLobby()
+		safeGo("lobby", s.pushLobby)
 	}
 	return nil
 }
